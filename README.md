@@ -1,8 +1,31 @@
-# zenblend [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenblend/ci.yml?style=flat-square)](https://github.com/imazen/zenblend/actions/workflows/ci.yml) [![MSRV](https://img.shields.io/badge/MSRV-1.93-blue?style=flat-square)](https://doc.rust-lang.org/cargo/reference/manifest.html#the-rust-version-field) [![License](https://img.shields.io/badge/license-AGPL--3.0--only%20OR%20Commercial-blue?style=flat-square)](https://github.com/imazen/zenblend#license)
+# zenblend [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenblend/ci.yml?style=flat-square&label=CI)](https://github.com/imazen/zenblend/actions/workflows/ci.yml) [![crates.io](https://img.shields.io/crates/v/zenblend?style=flat-square)](https://crates.io/crates/zenblend) [![lib.rs](https://img.shields.io/crates/v/zenblend?style=flat-square&label=lib.rs&color=blue)](https://lib.rs/crates/zenblend) [![docs.rs](https://img.shields.io/docsrs/zenblend?style=flat-square)](https://docs.rs/zenblend) [![MSRV](https://img.shields.io/badge/MSRV-1.93-blue?style=flat-square)](https://doc.rust-lang.org/cargo/reference/manifest.html#the-rust-version-field) [![license](https://img.shields.io/crates/l/zenblend?style=flat-square)](#license)
 
-zenblend is a row-level pixel blending library for premultiplied linear f32 RGBA compositing pipelines.
+zenblend is a row-level pixel blending library for premultiplied linear f32 RGBA compositing pipelines: 32 Porter-Duff and artistic blend modes, masking, and interpolation. Pure Rust, `#![forbid(unsafe_code)]`, allocation-free, and SIMD-accelerated via runtime CPU dispatch.
 
 All operations work on `&mut [f32]` slices -- 4 interleaved floats per pixel, alpha pre-applied, in linear light. Designed as the inner loop for [zenpipe](https://github.com/imazen/zenpipe) strip pipelines, not a standalone compositing engine.
+
+## Quick start
+
+```toml
+[dependencies]
+zenblend = "0.1"
+```
+
+```rust
+use zenblend::{BlendMode, blend_row};
+
+// `fg` is the TOP layer (Src), `bg` the BOTTOM layer (Dst). Both are
+// premultiplied linear f32 RGBA (4 floats/pixel, equal length, divisible by 4).
+// `fg` is blended over `bg` IN PLACE; `bg` is read-only.
+let mut fg = vec![0.5, 0.0, 0.0, 0.5,  0.0, 0.3, 0.0, 1.0];
+let bg     = vec![0.0, 0.3, 0.0, 1.0,  0.0, 0.0, 0.5, 0.5];
+blend_row(&mut fg, &bg, BlendMode::SrcOver); // fg now holds the result
+```
+
+zenblend does **no** format conversion: linearize + premultiply on the way in, and
+un-premultiply + encode back to sRGB on the way out (see the
+[full round-trip example](#compositing-a-sprite-over-a-background-full-round-trip)).
+For solid-color backgrounds, masking, gradients, and interpolation, read on.
 
 ## Blend modes
 
@@ -14,7 +37,8 @@ ColorDodge, ColorBurn, Difference, Exclusion, LinearBurn, LinearDodge, VividLigh
 LinearLight, PinLight, HardMix, Divide, Subtract, Plus
 
 32 modes total. Artistic modes unpremultiply per-pixel, apply the blend function,
-then re-premultiply. Plus operates directly on premultiplied data.
+then re-premultiply. Plus operates directly on premultiplied data. `BlendMode` is
+`#[non_exhaustive]`, so match with a wildcard arm.
 
 ## Getting started
 
@@ -173,8 +197,11 @@ let mut mask_buf = vec![0.0f32; width as usize];
 apply_mask_spans(&mut row, &mut mask_buf, &mask, 0);
 ```
 
-Built-in masks: `RoundedRectMask`, `LinearGradientMask`, `RadialGradientMask`.
-Implement the `MaskSource` trait for custom masks.
+Built-in masks: `RoundedRectMask` (`new` with per-corner radii, `circle`, `uniform`),
+`LinearGradientMask`, `RadialGradientMask`. Implement the `MaskSource` trait for custom
+masks. `apply_mask_spans` validates the spans a `MaskSource` returns (coverage, ordering,
+in-range bounds) and falls back to a full-row fill if they're malformed, so a buggy or
+hostile `MaskSource` can't panic via an out-of-bounds slice.
 
 ### Interpolation
 
@@ -192,55 +219,67 @@ lerp_row(&a, &b, &t, &mut out);
 
 ## SIMD acceleration
 
-SrcOver, masking (`mask_row`, `mask_row_rgb`), and `lerp_row` are SIMD-accelerated via runtime CPU dispatch through [archmage](https://crates.io/crates/archmage):
+Hot paths dispatch to SIMD at runtime via [archmage](https://crates.io/crates/archmage)
+— no `target-cpu` flags required, and the public build stays `#![forbid(unsafe_code)]`.
 
-| Platform | ISA | Pixels/iter |
-|----------|-----|-------------|
-| x86_64 | AVX2 + FMA | 2 |
+**SIMD on every tier** (x86-64 AVX2+FMA, AArch64 NEON, WASM `simd128`, scalar fallback):
+
+| Tier | ISA | Pixels/iter (SrcOver) |
+|------|-----|-----------------------|
+| x86-64 | AVX2 + FMA | 2 |
 | AArch64 | NEON | 1 |
 | WASM | simd128 | 1 |
-| Fallback | scalar | 1 |
+| fallback | scalar | 1 |
 
-Other blend modes use scalar implementations. Mask span alignment is SIMD-aware (snaps partial spans to block boundaries).
+`BlendMode::SrcOver` blending, `mask_row`, `mask_row_rgb`, and `lerp_row` run on the
+vector path above on all four tiers.
 
-`#![forbid(unsafe_code)]` -- all SIMD through safe abstractions.
+**SIMD on NEON and WASM `simd128`** — six separable artistic modes (Multiply, Screen,
+Darken, Lighten, Difference, Exclusion) use division-free premultiplied closed forms,
+measured at **+60–102%** throughput vs the scalar path on an Ampere Altra Neoverse-N1
+(e.g. Screen 108→217 Mpix/s, Exclusion 103→207 Mpix/s). On x86-64 these six currently
+run scalar (a 2-pixel kernel is a documented future hypothesis). The remaining
+Porter-Duff and artistic modes run a scalar per-pixel loop everywhere.
+
+Mask-span alignment is SIMD-aware: it snaps partial spans to block boundaries so the
+kernel only touches whole vectors.
+
+<!-- crates.io:skip-start -->
+## Benchmarks
+
+`benches/blend_modes.rs` reports per-mode kernel throughput (ns/row and Mpix/s) on a
+1920-px RGBA row; `benches/mask_spans.rs` covers span-based masking. Both are
+single-thread, in-memory throughput benches — the rows are synthesized into `Vec<f32>`
+before the timed loop (no I/O in the timed region) and built **without**
+`-C target-cpu=native` (runtime dispatch is what ships). These are internal
+kernel benches, not cross-library comparisons.
+
+```sh
+git clone https://github.com/imazen/zenblend && cd zenblend
+cargo bench --bench blend_modes
+cargo bench --bench mask_spans
+```
+
+The committed ARM-vs-x86 baseline that motivated the division-free artistic kernels is
+[`benchmarks/arm_neoverse_n1_baseline_2026-05-29.md`](benchmarks/arm_neoverse_n1_baseline_2026-05-29.md):
+on a Neoverse-N1, the six SIMD artistic modes gained **+60–102%**. Full methodology and
+reproduction: [benchmarks/README.md](benchmarks/README.md).
+<!-- crates.io:skip-end -->
 
 ## Limitations
 
 - All data must be premultiplied linear f32 RGBA. There is no format conversion; bring your own linearization.
 - No non-separable blend modes (Hue, Saturation, Color, Luminosity).
-- Only SrcOver has a dedicated SIMD fast path for blending; the other 31 modes run scalar per-pixel loops.
+- SIMD blend kernels cover `SrcOver` (all tiers) plus six separable artistic modes (Multiply, Screen, Darken, Lighten, Difference, Exclusion — NEON/WASM only); the remaining modes run scalar per-pixel loops.
 - Row-level API only. There is no tile, buffer, or image-level compositing -- that belongs in zenpipe.
 
 ## Features
 
-- `default = ["std"]`
-
-## Image tech I maintain
-
-| | |
-|:--|:--|
-| State of the art codecs* | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] ([rav1d-safe] · [zenrav1e] · [zenavif-parse] · [zenavif-serialize]) · [zenjxl] ([jxl-encoder] · [zenjxl-decoder]) · [zentiff] · [zenbitmaps] · [heic] · [zenraw] · [zenpdf] · [ultrahdr] · [mozjpeg-rs] · [webpx] |
-| Compression | [zenflate] · [zenzop] |
-| Processing | [zenresize] · [zenfilters] · [zenquant] · **zenblend** |
-| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [resamplescope-rs] · [codec-eval] · [codec-corpus] |
-| Pixel types & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] |
-| Pipeline | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] |
-| ImageResizer | [ImageResizer] (C#) — 24M+ NuGet downloads across all packages |
-| [Imageflow][] | Image optimization engine (Rust) — [.NET][imageflow-dotnet] · [node][imageflow-node] · [go][imageflow-go] — 9M+ NuGet downloads across all packages |
-| [Imageflow Server][] | [The fast, safe image server](https://www.imazen.io/) (Rust+C#) — 552K+ NuGet downloads, deployed by Fortune 500s and major brands |
-
-<sub>* as of 2026</sub>
-
-### General Rust awesomeness
-
-[archmage] · [magetypes] · [enough] · [whereat] · [zenbench] · [cargo-copter]
-
-[And other projects](https://www.imazen.io/open-source) · [GitHub @imazen](https://github.com/imazen) · [GitHub @lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith) · [NuGet](https://www.nuget.org/profiles/imazen) (over 30 million downloads / 87 packages)
+- `default = ["std"]` — the `std` feature gates nothing the public API needs; the crate is allocation-free and uses no `std`-only items, so it builds the same with `--no-default-features`.
 
 ## License
 
-Dual-licensed: [AGPL-3.0](LICENSE-AGPL3) or [commercial](LICENSE-COMMERCIAL).
+Dual-licensed: [AGPL-3.0](https://github.com/imazen/zenblend/blob/main/LICENSE-AGPL3) or [commercial](https://github.com/imazen/zenblend/blob/main/LICENSE-COMMERCIAL).
 
 I've maintained and developed open-source image server software -- and the 40+
 library ecosystem it depends on -- full-time since 2011. Fifteen years of
@@ -261,7 +300,29 @@ Support sustainable and secure software; swap patch tuesday for patch leap-year.
   [Pricing & 60-day free trial](https://www.imazen.io/pricing)
 - **AGPL v3** -- Free and open. Share your source if you distribute.
 
-See [LICENSE-COMMERCIAL](LICENSE-COMMERCIAL) for details.
+See [LICENSE-COMMERCIAL](https://github.com/imazen/zenblend/blob/main/LICENSE-COMMERCIAL) for details.
+
+## Image tech I maintain
+
+| | |
+|:--|:--|
+| **Codecs** ¹ | [zenjpeg] · [zenpng] · [zenwebp] · [zengif] · [zenavif] · [zenjxl] · [zenbitmaps] · [heic] · [zentiff] · [zenpdf] · [zensvg] · [zenjp2] · [zenraw] · [ultrahdr] |
+| Codec internals | [zenjxl-decoder] · [jxl-encoder] · [zenrav1e] · [rav1d-safe] · [zenavif-parse] · [zenavif-serialize] |
+| Compression | [zenflate] · [zenzop] · [zenzstd] |
+| Processing | [zenresize] · [zenquant] · **zenblend** · [zenfilters] · [zensally] · [zentone] |
+| Pixels & color | [zenpixels] · [zenpixels-convert] · [linear-srgb] · [garb] |
+| Pipeline & framework | [zenpipe] · [zencodec] · [zencodecs] · [zenlayout] · [zennode] · [zenwasm] · [zentract] |
+| Metrics | [zensim] · [fast-ssim2] · [butteraugli] · [zenmetrics] · [resamplescope-rs] |
+| Pickers & ML | [zenanalyze] · [zenpredict] · [zenpicker] |
+| Products | [Imageflow] image engine ([.NET][imageflow-dotnet] · [Node][imageflow-node] · [Go][imageflow-go]) · [Imageflow Server] · [ImageResizer] (C#) |
+
+<sub>¹ pure-Rust, `#![forbid(unsafe_code)]` codecs, as of 2026</sub>
+
+### General Rust awesomeness
+
+[zenbench] · [archmage] · [magetypes] · [enough] · [whereat] · [cargo-copter]
+
+[Open source](https://www.imazen.io/open-source) · [@imazen](https://github.com/imazen) · [@lilith](https://github.com/lilith) · [lib.rs/~lilith](https://lib.rs/~lilith)
 
 [zenjpeg]: https://github.com/imazen/zenjpeg
 [zenpng]: https://github.com/imazen/zenpng
@@ -269,28 +330,28 @@ See [LICENSE-COMMERCIAL](LICENSE-COMMERCIAL) for details.
 [zengif]: https://github.com/imazen/zengif
 [zenavif]: https://github.com/imazen/zenavif
 [zenjxl]: https://github.com/imazen/zenjxl
-[zentiff]: https://github.com/imazen/zentiff
 [zenbitmaps]: https://github.com/imazen/zenbitmaps
-[heic]: https://github.com/imazen/heic-decoder-rs
-[zenraw]: https://github.com/imazen/zenraw
+[heic]: https://github.com/imazen/heic
+[zentiff]: https://github.com/imazen/zentiff
 [zenpdf]: https://github.com/imazen/zenpdf
+[zensvg]: https://github.com/imazen/zenextras
+[zenjp2]: https://github.com/imazen/zenextras
+[zenraw]: https://github.com/imazen/zenraw
 [ultrahdr]: https://github.com/imazen/ultrahdr
-[jxl-encoder]: https://github.com/imazen/jxl-encoder
 [zenjxl-decoder]: https://github.com/imazen/zenjxl-decoder
-[rav1d-safe]: https://github.com/imazen/rav1d-safe
+[jxl-encoder]: https://github.com/imazen/jxl-encoder
 [zenrav1e]: https://github.com/imazen/zenrav1e
-[mozjpeg-rs]: https://github.com/imazen/mozjpeg-rs
+[rav1d-safe]: https://github.com/imazen/rav1d-safe
 [zenavif-parse]: https://github.com/imazen/zenavif-parse
 [zenavif-serialize]: https://github.com/imazen/zenavif-serialize
-[webpx]: https://github.com/imazen/webpx
 [zenflate]: https://github.com/imazen/zenflate
 [zenzop]: https://github.com/imazen/zenzop
+[zenzstd]: https://github.com/imazen/zenzstd
 [zenresize]: https://github.com/imazen/zenresize
-[zenfilters]: https://github.com/imazen/zenfilters
 [zenquant]: https://github.com/imazen/zenquant
-[zensim]: https://github.com/imazen/zensim
-[fast-ssim2]: https://github.com/imazen/fast-ssim2
-[butteraugli]: https://github.com/imazen/butteraugli
+[zenfilters]: https://github.com/imazen/zenfilters
+[zensally]: https://github.com/imazen/zensally
+[zentone]: https://github.com/imazen/zentone
 [zenpixels]: https://github.com/imazen/zenpixels
 [zenpixels-convert]: https://github.com/imazen/zenpixels
 [linear-srgb]: https://github.com/imazen/linear-srgb
@@ -300,18 +361,25 @@ See [LICENSE-COMMERCIAL](LICENSE-COMMERCIAL) for details.
 [zencodecs]: https://github.com/imazen/zencodecs
 [zenlayout]: https://github.com/imazen/zenlayout
 [zennode]: https://github.com/imazen/zennode
-[Imageflow]: https://github.com/imazen/imageflow
-[Imageflow Server]: https://github.com/imazen/imageflow-server
-[imageflow-dotnet]: https://github.com/imazen/imageflow-dotnet
-[imageflow-node]: https://github.com/imazen/imageflow-node
-[imageflow-go]: https://github.com/imazen/imageflow-go
-[ImageResizer]: https://github.com/imazen/resizer
+[zenwasm]: https://github.com/imazen/zenwasm
+[zentract]: https://github.com/imazen/zentract
+[zensim]: https://github.com/imazen/zensim
+[fast-ssim2]: https://github.com/imazen/fast-ssim2
+[butteraugli]: https://github.com/imazen/butteraugli
+[zenmetrics]: https://github.com/imazen/zenmetrics
+[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
+[zenanalyze]: https://github.com/imazen/zenanalyze
+[zenpredict]: https://github.com/imazen/zenanalyze
+[zenpicker]: https://github.com/imazen/zenanalyze
+[zenbench]: https://github.com/imazen/zenbench
 [archmage]: https://github.com/imazen/archmage
 [magetypes]: https://github.com/imazen/archmage
 [enough]: https://github.com/imazen/enough
 [whereat]: https://github.com/lilith/whereat
-[zenbench]: https://github.com/imazen/zenbench
 [cargo-copter]: https://github.com/imazen/cargo-copter
-[resamplescope-rs]: https://github.com/imazen/resamplescope-rs
-[codec-eval]: https://github.com/imazen/codec-eval
-[codec-corpus]: https://github.com/imazen/codec-corpus
+[Imageflow]: https://github.com/imazen/imageflow
+[Imageflow Server]: https://github.com/imazen/imageflow-dotnet-server
+[ImageResizer]: https://github.com/imazen/resizer
+[imageflow-dotnet]: https://github.com/imazen/imageflow-dotnet
+[imageflow-node]: https://github.com/imazen/imageflow-node
+[imageflow-go]: https://github.com/imazen/imageflow-go
