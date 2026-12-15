@@ -1,5 +1,5 @@
 # zenblend public API — doc(hidden) items and excluded-feature surface
-# excluded features: (none)
+# excluded features: _dev
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -9,16 +9,26 @@
 
 ## summary
 #
+#   free functions                              9
 #   inherent methods                            4
 #   trait roster entries (type × trait)         4
 #
 # per-module pub lines:
-#   (root)                            1
+#   (root)                           10
 #   mask                              3
 
-## items (4 lines)
+## items (13 lines)
 
 pub fn BlendMode::assert_fields_are_eq(&self)
+pub fn __bench_color_burn_unpremul(&mut [f32], &[f32])
+pub fn __bench_color_dodge_unpremul(&mut [f32], &[f32])
+pub fn __bench_divide_unpremul(&mut [f32], &[f32])
+pub fn __bench_hard_mix_unpremul(&mut [f32], &[f32])
+pub fn __bench_linear_light_unpremul(&mut [f32], &[f32])
+pub fn __bench_overlay_unpremul(&mut [f32], &[f32])
+pub fn __bench_pin_light_unpremul(&mut [f32], &[f32])
+pub fn __bench_soft_light_unpremul(&mut [f32], &[f32])
+pub fn __bench_vivid_light_unpremul(&mut [f32], &[f32])
 pub fn mask::MaskFill::assert_fields_are_eq(&self)
 pub fn mask::MaskSpan::assert_fields_are_eq(&self)
 pub fn mask::SpanKind::assert_fields_are_eq(&self)
