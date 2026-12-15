@@ -41,7 +41,8 @@ fn generate_mask(pixel_count: usize, seed: u32) -> Vec<f32> {
         .collect()
 }
 
-const PIXELS: usize = 256;
+// Exercise complete AVX2 blocks and a final 128-bit RGBA pixel.
+const PIXELS: usize = 257;
 
 #[test]
 fn src_over_blend_all_tiers_match() {
