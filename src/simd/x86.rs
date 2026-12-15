@@ -1,6 +1,5 @@
 //! x86-64 AVX2+FMA blend kernels using magetypes f32x8.
 
-#[cfg(target_arch = "x86_64")]
 use core::arch::x86_64::*;
 
 use archmage::X64V3Token;
@@ -10,8 +9,8 @@ use magetypes::simd::f32x8;
 ///
 /// Processes 2 RGBA pixels per 256-bit iteration (8 floats).
 /// Uses FMA: `out = fg + bg * (1 - alpha)`.
-#[archmage::arcane]
-pub(crate) fn blend_src_over_row_v3(token: X64V3Token, fg: &mut [f32], bg: &[f32]) {
+#[archmage::attune(wrap)]
+pub(crate) fn blend_src_over_row_v3_t(token: X64V3Token, fg: &mut [f32], bg: &[f32]) {
     let ones = f32x8::splat_t(token, 1.0);
 
     let (fg_chunks, _) = fg.as_chunks_mut::<8>();
@@ -69,8 +68,8 @@ pub(crate) fn blend_src_over_row_v3(token: X64V3Token, fg: &mut [f32], bg: &[f32
 /// SrcOver solid pixel blend, AVX2+FMA.
 ///
 /// Broadcasts the solid pixel into both halves of a 256-bit register.
-#[archmage::arcane]
-pub(crate) fn blend_src_over_solid_v3(token: X64V3Token, fg: &mut [f32], pixel: &[f32; 4]) {
+#[archmage::attune(wrap)]
+pub(crate) fn blend_src_over_solid_v3_t(token: X64V3Token, fg: &mut [f32], pixel: &[f32; 4]) {
     let ones = f32x8::splat_t(token, 1.0);
     // Broadcast pixel into both 128-bit halves: [R,G,B,A,R,G,B,A]
     let px = f32x8::from_array_t(
@@ -105,8 +104,12 @@ pub(crate) fn blend_src_over_solid_v3(token: X64V3Token, fg: &mut [f32], pixel: 
 /// SrcOver solid opaque pixel blend, AVX2+FMA.
 ///
 /// Same as solid but forces output alpha to 1.0.
-#[archmage::arcane]
-pub(crate) fn blend_src_over_solid_opaque_v3(token: X64V3Token, fg: &mut [f32], pixel: &[f32; 4]) {
+#[archmage::attune(wrap)]
+pub(crate) fn blend_src_over_solid_opaque_v3_t(
+    token: X64V3Token,
+    fg: &mut [f32],
+    pixel: &[f32; 4],
+) {
     let ones = f32x8::splat_t(token, 1.0);
     let px = f32x8::from_array_t(
         token,
@@ -146,8 +149,8 @@ pub(crate) fn blend_src_over_solid_opaque_v3(token: X64V3Token, fg: &mut [f32], 
 ///
 /// Each mask value is broadcast to 4 RGBA channels: `fg[px*4+c] *= mask[px]`.
 /// Processes 2 pixels per 256-bit iteration.
-#[archmage::arcane]
-pub(crate) fn mask_row_apply_v3(token: X64V3Token, fg: &mut [f32], mask: &[f32]) {
+#[archmage::attune(wrap)]
+pub(crate) fn mask_row_apply_v3_t(token: X64V3Token, fg: &mut [f32], mask: &[f32]) {
     let (fg_chunks, _) = fg.as_chunks_mut::<8>();
     let (mask_chunks, _) = mask.as_chunks::<2>();
 
@@ -192,8 +195,8 @@ pub(crate) fn mask_row_apply_v3(token: X64V3Token, fg: &mut [f32], mask: &[f32])
 ///
 /// Broadcasts mask to R, G, B lanes; uses blend mask to preserve alpha.
 /// Processes 2 pixels per 256-bit iteration.
-#[archmage::arcane]
-pub(crate) fn mask_row_rgb_apply_v3(token: X64V3Token, fg: &mut [f32], mask: &[f32]) {
+#[archmage::attune(wrap)]
+pub(crate) fn mask_row_rgb_apply_v3_t(token: X64V3Token, fg: &mut [f32], mask: &[f32]) {
     // Blend mask: [1,1,1,0, 1,1,1,0] — select from result for RGB, from original for A
     let blend_select = f32x8::from_array_t(token, [1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0]);
     let alpha_select = f32x8::from_array_t(token, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]);
@@ -242,8 +245,8 @@ pub(crate) fn mask_row_rgb_apply_v3(token: X64V3Token, fg: &mut [f32], mask: &[f
 ///
 /// out = a + (b - a) * t, with t broadcast from 1 value to 4 RGBA channels.
 /// Processes 2 pixels per 256-bit iteration.
-#[archmage::arcane]
-pub(crate) fn lerp_row_apply_v3(
+#[archmage::attune(wrap)]
+pub(crate) fn lerp_row_apply_v3_t(
     token: X64V3Token,
     a: &[f32],
     b: &[f32],
@@ -295,36 +298,3 @@ pub(crate) fn lerp_row_apply_v3(
         out_px[3] = a_px[3] + (b_px[3] - a_px[3]) * tv;
     }
 }
-
-// ---------------------------------------------------------------------------
-// Porter-Duff modes: the `_v3` tier via the shared generic `f32x4` kernels.
-//
-// `incant!` with the default tier list requires a `<name>_v3` variant on
-// x86_64. The 2026-08-01 commit that vectorized these eight modes was built and
-// tested on aarch64 only and never produced them, which broke every x86_64
-// build. `X64V3Token` implements `F32x4Backend`, so the portable kernels run
-// here on SSE — one pixel per register, the same arithmetic as the NEON and
-// scalar tiers, which is what keeps the bit-for-bit gates honest. A 2-pixel
-// AVX2 `f32x8` form like `blend_src_over_row_v3` is a later perf item.
-// ---------------------------------------------------------------------------
-macro_rules! porter_duff_v3 {
-    ($($name:ident => $portable:ident),* $(,)?) => {
-        $(
-            #[archmage::arcane]
-            pub(crate) fn $name(token: X64V3Token, fg: &mut [f32], bg: &[f32]) {
-                super::portable::$portable(token, fg, bg);
-            }
-        )*
-    };
-}
-
-porter_duff_v3!(
-    blend_dst_over_row_v3 => blend_dst_over_row,
-    blend_src_in_row_v3 => blend_src_in_row,
-    blend_dst_in_row_v3 => blend_dst_in_row,
-    blend_src_out_row_v3 => blend_src_out_row,
-    blend_dst_out_row_v3 => blend_dst_out_row,
-    blend_src_atop_row_v3 => blend_src_atop_row,
-    blend_dst_atop_row_v3 => blend_dst_atop_row,
-    blend_xor_row_v3 => blend_xor_row,
-);

@@ -757,7 +757,7 @@ mod porter_duff_simd_gate {
     /// Bit-exact gate for the eight alpha-weighted Porter-Duff row kernels.
     ///
     /// `SrcOver` is deliberately **absent**: its x86_64 kernel
-    /// (`simd::x86::blend_src_over_row_v3`) uses a fused multiply-add while
+    /// (`simd::x86::blend_src_over_row_v3_t`) uses a fused multiply-add while
     /// its own scalar tail and the portable `f32x4` kernel do not, so it is
     /// not bit-exact against a two-rounding scalar reference on x86_64 — nor
     /// against itself on the last pixel of an odd-length row. See the NOTE at
