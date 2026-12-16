@@ -1,0 +1,9 @@
+platform,pixels,input,caller_ns,view_ns,observation
+Ryzen 9 5900XT V3,3840,rgba8,15029,15947,quiet-host iterate
+Ryzen 9 5900XT V3,3840,linear_rgba_f32,831,938,quiet-host iterate
+Ryzen 9 7900X V4,3840,rgba8,12822,13531,quiet-host iterate
+Ryzen 9 7900X V4,3840,linear_rgba_f32,716,830,quiet-host iterate
+Apple M6 NEON,3840,rgba8,44911,44143,quiet-host iterate
+Apple M6 NEON,3840,linear_rgba_f32,870,924,quiet-host iterate
+Wasmtime WASM128,3840,rgba8,33025,33291,WASI exploratory
+Wasmtime WASM128,3840,linear_rgba_f32,2431,2613,WASI exploratory
