@@ -41,6 +41,9 @@ jobs:
       - name: Test (default features)
         run: cargo test
 
+      - name: Test optional pixel views
+        run: cargo test --features pixels,_dev,avx512 --test pixels
+
       - name: Test (no_std)
         run: cargo test --no-default-features
 
@@ -60,6 +63,22 @@ jobs:
         run: cargo build --no-default-features --target thumbv7em-none-eabihf
       - name: Build x86_64-unknown-none
         run: cargo build --no-default-features --target x86_64-unknown-none
+
+  wasm:
+    name: Pixel views (WASM128)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+      - uses: bytecodealliance/actions/wasmtime/setup@v1
+      - uses: Swatinem/rust-cache@v2
+      - name: Test exact input and output conversion
+        run: cargo test --target wasm32-wasip1 --features pixels,_dev --test pixels
+        env:
+          RUSTFLAGS: "-C target-feature=+simd128,+relaxed-simd"
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
 
   clippy:
     name: Clippy
