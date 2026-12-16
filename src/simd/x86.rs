@@ -5,6 +5,8 @@ use core::arch::x86_64::*;
 use archmage::X64V3Token;
 use magetypes::simd::f32x8;
 
+use super::portable;
+
 /// SrcOver row blend, AVX2+FMA.
 ///
 /// Processes 2 RGBA pixels per 256-bit iteration (8 floats).
@@ -28,7 +30,7 @@ pub(crate) fn blend_src_over_row_v3_t(token: X64V3Token, fg: &mut [f32], bg: &[f
         // out = fg + bg * inv_alpha
         //
         // NOTE (unresolved, 2026-08-29): this is a *fused* multiply-add — one
-        // rounding — while both the scalar tail below and the portable
+        // rounding — while both the final pixel below and the portable
         // `blend_src_over_row` in `simd/portable.rs` compute
         // `fg + bg * inv_alpha` with two roundings. So this kernel can differ
         // from its own tail by up to 1 ULP on the last pixel of an odd-length
@@ -46,22 +48,11 @@ pub(crate) fn blend_src_over_row_v3_t(token: X64V3Token, fg: &mut [f32], bg: &[f
         result.store(fg_chunk);
     }
 
-    // Scalar tail for remaining pixels (0 or 1 pixel). Unfused — see the NOTE
-    // above; this does not match the FMA in the body bit-for-bit.
+    // One caller-owned pixel fits a complete 128-bit vector. Retain its
+    // original separate multiply and add, including on odd-length rows.
     let done = fg_chunks.len() * 8;
-    let remaining_fg = &mut fg[done..];
-    let remaining_bg = &bg[done..];
-    for (s, b) in remaining_fg
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(remaining_bg.as_chunks::<4>().0)
-    {
-        let inv_a = 1.0 - s[3];
-        s[0] += b[0] * inv_a;
-        s[1] += b[1] * inv_a;
-        s[2] += b[2] * inv_a;
-        s[3] += b[3] * inv_a;
+    if done < fg.len() {
+        portable::blend_src_over_row(token, &mut fg[done..], &bg[done..]);
     }
 }
 
@@ -89,15 +80,9 @@ pub(crate) fn blend_src_over_solid_v3_t(token: X64V3Token, fg: &mut [f32], pixel
         result.store(fg_chunk);
     }
 
-    // Scalar tail
     let done = fg_chunks.len() * 8;
-    let remaining = &mut fg[done..];
-    for s in remaining.as_chunks_mut::<4>().0 {
-        let inv_a = 1.0 - s[3];
-        s[0] += pixel[0] * inv_a;
-        s[1] += pixel[1] * inv_a;
-        s[2] += pixel[2] * inv_a;
-        s[3] += pixel[3] * inv_a;
+    if done < fg.len() {
+        portable::blend_src_over_solid(token, &mut fg[done..], pixel);
     }
 }
 
@@ -133,15 +118,9 @@ pub(crate) fn blend_src_over_solid_opaque_v3_t(
         result.store(fg_chunk);
     }
 
-    // Scalar tail
     let done = fg_chunks.len() * 8;
-    let remaining = &mut fg[done..];
-    for s in remaining.as_chunks_mut::<4>().0 {
-        let inv_a = 1.0 - s[3];
-        s[0] += pixel[0] * inv_a;
-        s[1] += pixel[1] * inv_a;
-        s[2] += pixel[2] * inv_a;
-        s[3] = 1.0;
+    if done < fg.len() {
+        portable::blend_src_over_solid_opaque(token, &mut fg[done..], pixel);
     }
 }
 
@@ -174,20 +153,9 @@ pub(crate) fn mask_row_apply_v3_t(token: X64V3Token, fg: &mut [f32], mask: &[f32
         result.store(fg_chunk);
     }
 
-    // Scalar tail
-    let done = fg_chunks.len() * 2;
-    let remaining_fg = &mut fg[done * 4..];
-    let remaining_mask = &mask[done..];
-    for (pixel, &m) in remaining_fg
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(remaining_mask.iter())
-    {
-        pixel[0] *= m;
-        pixel[1] *= m;
-        pixel[2] *= m;
-        pixel[3] *= m;
+    let done = fg_chunks.len() * 8;
+    if done < fg.len() {
+        portable::mask_row_apply(token, &mut fg[done..], &mask[done / 4..]);
     }
 }
 
@@ -225,19 +193,11 @@ pub(crate) fn mask_row_rgb_apply_v3_t(token: X64V3Token, fg: &mut [f32], mask: &
         result.store(fg_chunk);
     }
 
-    // Scalar tail
-    let done = fg_chunks.len() * 2;
-    let remaining_fg = &mut fg[done * 4..];
-    let remaining_mask = &mask[done..];
-    for (pixel, &m) in remaining_fg
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(remaining_mask.iter())
-    {
-        pixel[0] *= m;
-        pixel[1] *= m;
-        pixel[2] *= m;
+    let done = fg_chunks.len() * 8;
+    if done < fg.len() {
+        let alpha = fg[done + 3];
+        portable::mask_row_rgb_apply(token, &mut fg[done..], &mask[done / 4..]);
+        fg[done + 3] = alpha;
     }
 }
 
@@ -279,22 +239,14 @@ pub(crate) fn lerp_row_apply_v3_t(
         result.store(out_chunk);
     }
 
-    // Scalar tail
-    let done = a_chunks.len() * 2;
-    let a_rem = &a[done * 4..];
-    let b_rem = &b[done * 4..];
-    let t_rem = &t[done..];
-    let out_rem = &mut out[done * 4..];
-    for ((a_px, b_px), (&tv, out_px)) in a_rem
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(b_rem.as_chunks::<4>().0)
-        .zip(t_rem.iter().zip(out_rem.as_chunks_mut::<4>().0))
-    {
-        out_px[0] = a_px[0] + (b_px[0] - a_px[0]) * tv;
-        out_px[1] = a_px[1] + (b_px[1] - a_px[1]) * tv;
-        out_px[2] = a_px[2] + (b_px[2] - a_px[2]) * tv;
-        out_px[3] = a_px[3] + (b_px[3] - a_px[3]) * tv;
+    let done = a_chunks.len() * 8;
+    if done < a.len() {
+        portable::lerp_row_apply(
+            token,
+            &a[done..],
+            &b[done..],
+            &t[done / 4..],
+            &mut out[done..],
+        );
     }
 }
