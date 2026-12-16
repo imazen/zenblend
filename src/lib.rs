@@ -15,7 +15,8 @@
 //! ```
 //!
 //! All pixel data must be **premultiplied linear f32**, 4 channels (RGBA).
-//! Lengths must be equal and divisible by 4.
+//! Lengths must be equal and divisible by 4. With the `pixels` feature,
+//! `BlendPlan` composites strided zenpixels views with bounded working storage.
 
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![forbid(unsafe_code)]
@@ -23,7 +24,15 @@
 mod blend;
 pub mod mask;
 mod math;
+#[cfg(feature = "pixels")]
+mod pixels;
 mod simd;
+
+#[cfg(feature = "pixels")]
+pub use pixels::{BlendPixelsError, BlendPlan};
+
+#[cfg(feature = "pixels")]
+whereat::define_at_crate_info!();
 
 /// Dev-only: the ORIGINAL unpremultiplying Overlay, kept reachable so
 /// `benches/tier_isolation.rs` can measure the new premultiplied form against

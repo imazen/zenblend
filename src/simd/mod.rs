@@ -82,3 +82,17 @@ wide_on_x86!(
     mask_row_rgb_apply(fg: &mut [f32], mask: &[f32]),
     lerp_row_apply(a: &[f32], b: &[f32], t: &[f32], out: &mut [f32]),
 );
+
+#[cfg(feature = "pixels")]
+#[attune(_*_t, -_v3)]
+fn blend_src_over_exact(token: Token, fg: &mut [f32], bg: &[f32]) {
+    portable::blend_src_over_row(token, fg, bg);
+}
+
+#[cfg(feature = "pixels")]
+pub(crate) fn blend_src_over_exact(fg: &mut [f32], bg: &[f32]) {
+    attuned!(
+        blend_src_over_exact(fg, bg),
+        [_v4(cfg(avx512)), _v3, _neon, _wasm128, _scalar]
+    );
+}

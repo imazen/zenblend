@@ -13,6 +13,43 @@ use super::portable;
 /// Uses FMA: `out = fg + bg * (1 - alpha)`.
 #[archmage::attune(wrap)]
 pub(crate) fn blend_src_over_row_v3_t(token: X64V3Token, fg: &mut [f32], bg: &[f32]) {
+    src_over_v3::<true>(token, fg, bg);
+}
+
+#[cfg(feature = "pixels")]
+#[archmage::attune(wrap)]
+pub(crate) fn blend_src_over_exact_v3_t(token: X64V3Token, fg: &mut [f32], bg: &[f32]) {
+    src_over_v3::<false>(token, fg, bg);
+}
+
+#[cfg(all(feature = "pixels", feature = "avx512"))]
+#[archmage::attune(_v4_t)]
+pub(crate) fn blend_src_over_exact(token: Token, fg: &mut [f32], bg: &[f32]) {
+    use magetypes::simd::generic::f32x16;
+
+    let ones = f32x16::splat_t(token, 1.0);
+    let (foreground, tail) = fg.as_chunks_mut::<16>();
+    let (background, bg_tail) = bg.as_chunks::<16>();
+    for (fg, bg) in foreground.iter_mut().zip(background) {
+        let fg_pixels = f32x16::load_t(token, fg);
+        let lanes = fg_pixels.to_array();
+        let [a0, a1, a2, a3] = [lanes[3], lanes[7], lanes[11], lanes[15]];
+        let alpha = f32x16::from_array_t(
+            token,
+            [
+                a0, a0, a0, a0, a1, a1, a1, a1, a2, a2, a2, a2, a3, a3, a3, a3,
+            ],
+        );
+        let bg_pixels = f32x16::load_t(token, bg);
+        (fg_pixels + bg_pixels * (ones - alpha)).store(fg);
+    }
+    if !tail.is_empty() {
+        blend_src_over_exact_v3_t(token.v3(), tail, bg_tail);
+    }
+}
+
+#[archmage::attune(v3)]
+fn src_over_v3<const FUSED: bool>(token: X64V3Token, fg: &mut [f32], bg: &[f32]) {
     let ones = f32x8::splat_t(token, 1.0);
 
     let (fg_chunks, _) = fg.as_chunks_mut::<8>();
@@ -27,24 +64,13 @@ pub(crate) fn blend_src_over_row_v3_t(token: X64V3Token, fg: &mut [f32], bg: &[f
         let alpha = f32x8::from_raw_t(token, _mm256_shuffle_ps::<0xFF>(fg_vec.raw(), fg_vec.raw()));
         let inv_alpha = ones - alpha;
 
-        // out = fg + bg * inv_alpha
-        //
-        // NOTE (unresolved, 2026-08-29): this is a *fused* multiply-add — one
-        // rounding — while both the final pixel below and the portable
-        // `blend_src_over_row` in `simd/portable.rs` compute
-        // `fg + bg * inv_alpha` with two roundings. So this kernel can differ
-        // from its own tail by up to 1 ULP on the last pixel of an odd-length
-        // row, and from the NEON/WASM/scalar backends everywhere.
-        //
-        // That is why `SrcOver` is the one row kernel absent from
-        // `blend.rs::porter_duff_simd_matches_scalar_bit_for_bit` — adding it
-        // would fail on x86_64 today. Resolving it means picking one side
-        // (fuse the tail and the portable kernel too, or drop the fusion here)
-        // and is a cross-backend numerics decision with a perf cost either
-        // way, so it is deliberately not changed as a drive-by. Whoever takes
-        // it: make the tail match the body first, since a function disagreeing
-        // with itself is the half that has no upside.
-        let result = bg_vec.mul_add_relaxed(inv_alpha, fg_vec);
+        let result = if FUSED {
+            // Keep the legacy float entry point's rounding.
+            bg_vec.mul_add_relaxed(inv_alpha, fg_vec)
+        } else {
+            // The view API may quantize the result to an integer.
+            fg_vec + bg_vec * inv_alpha
+        };
         result.store(fg_chunk);
     }
 

@@ -11,9 +11,9 @@
   </picture>
 </a>
 
-zenblend is a row-level pixel blending library for premultiplied linear f32 RGBA compositing pipelines: 32 Porter-Duff (Thomas Porter, Tom Duff) and artistic blend modes, masking, and interpolation. Pure Rust, `#![forbid(unsafe_code)]`, allocation-free, and SIMD-accelerated via runtime CPU dispatch.
+zenblend composites pixel rows in premultiplied linear RGBA. It provides 32 Porter-Duff and artistic blend modes, masks, and interpolation. The row core is allocation-free and dispatches to SIMD at runtime.
 
-All operations work on `&mut [f32]` slices -- 4 interleaved floats per pixel, alpha pre-applied, in linear light. Designed as the inner loop for [zenpipe](https://github.com/imazen/zenpipe) strip pipelines, not a standalone compositing engine.
+The optional `pixels` feature blends strided zenpixels views with bounded scratch storage. It converts incoming formats to linear light and writes the result in the foreground's format.
 
 ## Quick start
 
@@ -33,10 +33,25 @@ let bg     = vec![0.0, 0.3, 0.0, 1.0,  0.0, 0.0, 0.5, 0.5];
 blend_row(&mut fg, &bg, BlendMode::SrcOver); // fg now holds the result
 ```
 
-zenblend does **no** format conversion: linearize + premultiply on the way in, and
-un-premultiply + encode back to sRGB on the way out (see the
-[full round-trip example](#compositing-a-sprite-over-a-background-full-round-trip)).
-For solid-color backgrounds, masking, gradients, and interpolation, read on.
+### Blend zenpixels views
+
+Enable `pixels` and pass the foreground and background formats to `BlendPlan::new`. Set the maximum pixel count for each call. Reuse the plan for views in those formats.
+
+```rust
+use how_far::Unstoppable;
+use zenblend::{BlendMode, BlendPlan};
+use zenpixels::{PixelFormat, PixelView, PixelViewMut};
+
+let format = PixelFormat::RGBA8_SRGB;
+let plan = BlendPlan::new(&format, &format, 1_000_000).unwrap();
+let mut foreground = [255, 0, 0, 128];
+let background = [0, 0, 255, 255];
+let fg = PixelViewMut::from_bytes(&mut foreground, 1, 1, &format).unwrap();
+let bg = PixelView::from_bytes(&background, 1, 1, &format).unwrap();
+plan.blend_into(fg, bg, BlendMode::SrcOver, &Unstoppable).unwrap();
+```
+
+`PixelView::new` and `PixelViewMut::new` accept byte strides. The plan processes 64 pixels per tile, preserves row padding, and polls a stop source before each tile or 4,096-pixel borrowed block. Aligned premultiplied linear RGBA f32 views can be blended directly. Other supported views use two fixed working tiles and zenpixels-convert's row scratch.
 
 ## Blend modes
 
@@ -84,7 +99,7 @@ blend_row_solid_opaque(&mut row2, &[0.2, 0.1, 0.05, 1.0], BlendMode::SrcOver);
 
 ### Compositing a sprite over a background (full round-trip)
 
-zenblend does **no format conversion**: it only blends premultiplied-linear-f32 rows.
+The slice API consumes premultiplied linear f32 RGBA. This example shows the conversions around that API.
 The caller owns both ends of the trip — linearize + premultiply on the way *in*, and
 un-premultiply + encode back to sRGB on the way *out*. There is no helper that turns
 the result back into displayable 8-bit pixels; you must do the inverse yourself.
@@ -96,7 +111,7 @@ the caller's own row/column slicing — zenblend never sees coordinates.
 ```rust
 use zenblend::{BlendMode, blend_row};
 
-// sRGB transfer functions (zenblend does NOT provide these — bring your own).
+// sRGB transfer functions for the slice API example.
 fn srgb_to_linear(c: u8) -> f32 {
     let c = c as f32 / 255.0;
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
@@ -265,7 +280,9 @@ kernel only touches whole vectors.
 
 ## Features
 
-- `default = ["std"]` — the `std` feature gates nothing the public API needs; the crate is allocation-free and uses no `std`-only items, so it builds the same with `--no-default-features`.
+- `std` enables standard-library support and is on by default. The slice core also builds without an allocator.
+- `pixels` enables the zenpixels view API and requires an allocator for format plans. It also works without `std`.
+- `avx512` enables the native V4 source-over path for pixel views when runtime dispatch confirms the hardware support.
 
 ## License & Support
 Dual-licensed: [AGPL-3.0](https://github.com/imazen/zenblend/blob/main/LICENSE-AGPL3) or [commercial](https://github.com/imazen/zenblend/blob/main/LICENSE-COMMERCIAL).
