@@ -6,7 +6,7 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenblend.txt 85 lines (supported surface) | zenblend.features.txt 0 added (features: std) | zenblend.internal.txt 17 lines (17 hidden + 0 excluded-feature)
+# files: zenblend.txt 85 lines (supported surface) | zenblend.features.txt 12 added (features: avx512,pixels,std) | zenblend.internal.txt 17 lines (17 hidden + 0 excluded-feature)
 
 ## summary
 #

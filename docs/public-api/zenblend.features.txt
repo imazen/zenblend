@@ -1,5 +1,5 @@
 # zenblend public API — additions from non-default features
-# features: std
+# features: avx512,pixels,std
 # (regenerated on every `cargo test` by zenutils-apidoc; ZEN_API_DOC=check verifies, =off skips).
 # Encodings: crate-name prefix stripped; auto traits collapse to a
 # count + exceptions; trait impls collapse to one roster line per
@@ -7,4 +7,36 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 
-(no additional public surface)
+## summary
+#
+#   pub types (struct/enum/trait/alias)         2
+#   pub consts/statics                          1
+#   inherent methods                            2
+#   enum variants                               4
+#   trait roster entries (type × trait)         4
+#   auto-trait-complete types                   1
+#   auto-trait exceptions                       1
+#
+# per-module pub lines:
+#   (root)                            9
+
+## items (9 lines)
+
+#[non_exhaustive] pub enum BlendPixelsError
+pub BlendPixelsError::Format
+pub BlendPixelsError::Geometry
+pub BlendPixelsError::PixelLimit
+pub BlendPixelsError::Stopped(enough::reason::StopReason)
+pub struct BlendPlan
+pub const BlendPlan::WORKING_BYTES: usize
+pub fn BlendPlan::blend_into(&self, zenpixels::pixel::view::PixelViewMut<'_>, zenpixels::pixel::view::PixelView<'_>, BlendMode, &dyn enough::Stop) -> core::result::Result<(), whereat::at::At<BlendPixelsError>>
+pub fn BlendPlan::new(&zenpixels::color::PixelFormat, &zenpixels::color::PixelFormat, u64) -> core::result::Result<Self, whereat::at::At<BlendPixelsError>>
+
+## trait impls (1 types)
+
+BlendPixelsError: Debug, Display, Error, enough::reason::AsStopReason
+
+## auto traits
+
+1 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+BlendPlan: !RefUnwindSafe !UnwindSafe

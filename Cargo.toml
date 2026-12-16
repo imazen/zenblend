@@ -13,7 +13,9 @@ include = ["src/**/*.rs", "benches/**/*.rs", "tests/**/*.rs", "Cargo.toml", "LIC
 
 [features]
 default = ["std"]
-std = ["archmage/std", "magetypes/std"]
+std = ["archmage/std", "magetypes/std", "zenpixels?/std", "zenpixels-convert?/std", "linear-srgb?/std", "garb?/std"]
+avx512 = ["archmage/avx512", "magetypes/avx512", "zenpixels-convert?/avx512", "linear-srgb?/avx512"]
+pixels = ["dep:zenpixels", "dep:zenpixels-convert", "dep:linear-srgb", "dep:garb", "dep:bytemuck", "dep:whereat", "dep:how-far"]
 # Enables archmage/testable_dispatch so benches/tier_isolation.rs can disable
 # the baseline SIMD token (NEON on aarch64) and measure a real scalar arm.
 # Dev-only: never enable in a published build.
@@ -24,8 +26,17 @@ archmage = { version = "0.9.33", default-features = false, features = ["macros"]
 magetypes = { version = "0.9.33", default-features = false }
 libm = { version = "0.2.16", default-features = false }
 safe_unaligned_simd = "0.2.5"
+zenpixels = { version = "0.6.0", default-features = false, optional = true }
+zenpixels-convert = { version = "0.6.2", default-features = false, optional = true }
+linear-srgb = { version = "0.7.1", default-features = false, optional = true }
+garb = { version = "0.3.0", default-features = false, optional = true }
+bytemuck = { version = "1", default-features = false, optional = true }
+whereat = { version = "0.1.5", default-features = false, optional = true }
+how-far = { version = "0.1.0", default-features = false, optional = true }
 
 [dev-dependencies]
+zenbench = "0.1.12"
+linear-srgb = "0.7.1"
 # tests/simd_consistency.rs uses archmage::testing, which needs std; the
 # library itself builds without it (see the no_std CI job).
 archmage = { version = "0.9.33", default-features = false, features = ["macros", "std"] }
@@ -42,3 +53,8 @@ harness = false
 [[bench]]
 name = "blend_modes"
 harness = false
+
+[[bench]]
+name = "pixels"
+harness = false
+required-features = ["pixels", "_dev"]
