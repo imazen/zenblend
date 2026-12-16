@@ -974,7 +974,7 @@ pub(crate) fn __soft_light_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
                 let g = if cd <= 0.25 {
                     ((16.0 * cd - 12.0) * cd + 4.0) * cd
                 } else {
-                    cd.sqrt()
+                    math::sqrt(cd)
                 };
                 cd + (2.0 * cs - 1.0) * (g - cd)
             }
