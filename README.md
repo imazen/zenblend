@@ -3,6 +3,7 @@
 <!-- crates.io:skip-start -->
 [![CI](https://img.shields.io/github/actions/workflow/status/imazen/zenblend/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/imazen/zenblend/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/zenblend?style=flat-square)](https://crates.io/crates/zenblend)
+[![lib.rs](https://img.shields.io/badge/lib.rs-zenblend-1d4ed8?style=flat-square)](https://lib.rs/crates/zenblend)
 [![docs.rs](https://img.shields.io/docsrs/zenblend/latest?style=flat-square)](https://docs.rs/zenblend/latest/zenblend/)
 [![deps.rs](https://deps.rs/crate/zenblend/latest/status.svg?style=flat-square)](https://deps.rs/crate/zenblend)
 [![MSRV](https://img.shields.io/badge/MSRV-1.93-52525b?style=flat-square)](https://github.com/imazen/zenblend/blob/main/Cargo.toml)
@@ -17,32 +18,46 @@
   </picture>
 </a>
 
-zenblend is a row-level pixel blending library for premultiplied linear f32 RGBA compositing pipelines: 32 Porter-Duff (Thomas Porter, Tom Duff) and artistic blend modes, masking, and interpolation. Pure Rust, `#![forbid(unsafe_code)]`, allocation-free, and SIMD-accelerated via runtime CPU dispatch.
-
-All operations work on `&mut [f32]` slices -- 4 interleaved floats per pixel, alpha pre-applied, in linear light. Designed as the inner loop for [zenpipe](https://github.com/imazen/zenpipe) strip pipelines, not a standalone compositing engine.
+Pure safe-Rust compositing for strided [zenpixels](https://crates.io/crates/zenpixels) views and linear RGBA rows. Blend an overlay onto an image or finish a strip from a resizer directly into the output buffer. All 32 modes work in linear light.
 
 ## Quick start
 
 ```toml
 [dependencies]
-zenblend = "0.1"
+zenblend = "0.2"
 ```
 
 ```rust
-use zenblend::{BlendMode, blend_row};
+use zenblend::{BlendMode, BlendPlan, PixelBuf, PixelFormat, PixelView};
 
-// `fg` is the TOP layer (Src), `bg` the BOTTOM layer (Dst). Both are
-// premultiplied linear f32 RGBA (4 floats/pixel, equal length, divisible by 4).
-// `fg` is blended over `bg` IN PLACE; `bg` is read-only.
-let mut fg = vec![0.5, 0.0, 0.0, 0.5,  0.0, 0.3, 0.0, 1.0];
-let bg     = vec![0.0, 0.3, 0.0, 1.0,  0.0, 0.0, 0.5, 0.5];
-blend_row(&mut fg, &bg, BlendMode::SrcOver); // fg now holds the result
+let format = PixelFormat::RGBA8_SRGB;
+let red = [255, 0, 0, 128];
+let blue = [0, 0, 255, 255];
+let foreground = PixelView::from_bytes(&red, 1, 1, &format)?;
+let background = PixelView::from_bytes(&blue, 1, 1, &format)?;
+let mut output = PixelBuf::new(1, 1, format.clone())?;
+
+let plan = BlendPlan::new(&format, &format, 1_000_000)?;
+plan.blend_to(foreground, background, output.as_view_mut(), BlendMode::SrcOver, None)?;
+assert_eq!(output.as_view().row(0), &[188, 0, 187, 255]);
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-zenblend does **no** format conversion: linearize + premultiply on the way in, and
-un-premultiply + encode back to sRGB on the way out (see the
-[full round-trip example](#compositing-a-sprite-over-a-background-full-round-trip)).
-For solid-color backgrounds, masking, gradients, and interpolation, read on.
+## Reuse a plan across strips
+
+The first input is the top layer. Use `blend_into` to overwrite it, or `blend_to` to preserve both inputs and choose a separate output format. Set `.with_opacity(0.6)?` once to scale foreground color and alpha together.
+
+| Format | Use |
+| --- | --- |
+| Straight sRGB RGBA8, BGRA8, RGBA16 | Either input or output |
+| Linear RGBAF32 with sRGB primaries and premultiplied alpha | Either input or output, including HDR values |
+| sRGB RGB8 | Opaque background |
+
+Pass matching dimensions and orientations. Clip by taking views before the call. Other descriptors return `BlendError::Format`. Convert other color spaces separately. The plan preserves padding and works in storage order.
+
+The third constructor argument limits pixels per call. A plan uses at most 2,560 bytes of tile storage and allocates no image buffers. Aligned premultiplied f32 views blend in place without conversion. A separate output can encode a linear row as sRGB in the same pass.
+
+Pass `Some(&pulse)` for progress in pixels and cancellation checks at most 4,096 pixels apart. On cancellation, `At<BlendError>` carries the stop reason and a prefix may already be written. Use the original foreground when retrying an in-place operation.
 
 ## Blend modes
 
@@ -53,21 +68,9 @@ DstOut, SrcAtop, DstAtop, Xor
 ColorDodge, ColorBurn, Difference, Exclusion, LinearBurn, LinearDodge, VividLight,
 LinearLight, PinLight, HardMix, Divide, Subtract, Plus
 
-32 modes total. Artistic modes unpremultiply per-pixel, apply the blend function,
-then re-premultiply. Plus operates directly on premultiplied data. `BlendMode` is
-`#[non_exhaustive]`, so match with a wildcard arm.
+## Low-level rows
 
-## Getting started
-
-### Blending two rows
-
-**Argument direction (read this first).** In `blend_row(fg, bg, mode)`, `fg` is the
-**top** layer (Porter-Duff *source*, `Src`) and `bg` is the **bottom** layer
-(Porter-Duff *destination*, `Dst`). `BlendMode::SrcOver` composites `fg` **over**
-`bg` — i.e. `fg` is drawn on top, computing `Src + Dst·(1 - Src.alpha)`. The result
-is written back into `fg` in place; `bg` is read-only. Swapping the two arguments
-compiles cleanly but composites the layers in the wrong order (your overlay ends up
-*underneath*), so make sure the top layer is `fg`.
+Use the slice functions for interleaved premultiplied linear RGBA f32. Each slice has four samples per pixel. The foreground is overwritten. The legacy x86 source-over row kernel may fuse the multiply and add. The view API uses separate rounding for consistent integer output.
 
 ```rust
 use zenblend::{BlendMode, blend_row, blend_row_solid, blend_row_solid_opaque};
@@ -87,103 +90,6 @@ blend_row_solid(&mut row, &[0.2, 0.0, 0.0, 0.5], BlendMode::Multiply);
 let mut row2 = vec![0.5, 0.0, 0.0, 0.5,  0.0, 0.3, 0.0, 1.0];
 blend_row_solid_opaque(&mut row2, &[0.2, 0.1, 0.05, 1.0], BlendMode::SrcOver);
 ```
-
-### Compositing a sprite over a background (full round-trip)
-
-zenblend does **no format conversion**: it only blends premultiplied-linear-f32 rows.
-The caller owns both ends of the trip — linearize + premultiply on the way *in*, and
-un-premultiply + encode back to sRGB on the way *out*. There is no helper that turns
-the result back into displayable 8-bit pixels; you must do the inverse yourself.
-
-This example draws a sprite (the **top** layer, `fg`) over a background (the **bottom**
-layer, `bg`) at an `(x, y)` offset, working one row at a time. The sprite is placed by
-the caller's own row/column slicing — zenblend never sees coordinates.
-
-```rust
-use zenblend::{BlendMode, blend_row};
-
-// sRGB transfer functions (zenblend does NOT provide these — bring your own).
-fn srgb_to_linear(c: u8) -> f32 {
-    let c = c as f32 / 255.0;
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-}
-fn linear_to_srgb(c: f32) -> u8 {
-    let c = c.clamp(0.0, 1.0);
-    let s = if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 };
-    (s * 255.0 + 0.5) as u8
-}
-
-/// One RGBA pixel: straight-alpha sRGB-u8  ->  premultiplied-linear-f32.
-fn load_premul(px: &[u8; 4], out: &mut [f32; 4]) {
-    let a = px[3] as f32 / 255.0;
-    out[0] = srgb_to_linear(px[0]) * a; // premultiply RGB by alpha
-    out[1] = srgb_to_linear(px[1]) * a;
-    out[2] = srgb_to_linear(px[2]) * a;
-    out[3] = a;
-}
-
-/// One RGBA pixel: premultiplied-linear-f32  ->  straight-alpha sRGB-u8.
-fn store_unpremul(px: &[f32; 4], out: &mut [u8; 4]) {
-    let a = px[3];
-    let inv = if a > 0.0 { 1.0 / a } else { 0.0 }; // un-premultiply (guard a == 0)
-    out[0] = linear_to_srgb(px[0] * inv);
-    out[1] = linear_to_srgb(px[1] * inv);
-    out[2] = linear_to_srgb(px[2] * inv);
-    out[3] = (a * 255.0 + 0.5) as u8;
-}
-
-// --- Background (bottom layer) and sprite (top layer), both straight-alpha sRGB u8 ---
-let (bg_w, bg_h) = (4usize, 4usize);
-let mut background: Vec<u8> = vec![0; bg_w * bg_h * 4]; // your real bg pixels here
-for px in background.chunks_exact_mut(4) {
-    px.copy_from_slice(&[40, 80, 160, 255]); // opaque blue field
-}
-
-let (sp_w, sp_h) = (2usize, 2usize);
-let sprite: Vec<u8> = vec![255, 0, 0, 128].repeat(sp_w * sp_h); // 50%-alpha red
-
-// Caller-chosen placement. The sprite occupies bg columns dst_x..dst_x+sp_w
-// and bg rows dst_y..dst_y+sp_h (assume it fits; clip these ranges if it doesn't).
-let (dst_x, dst_y) = (1usize, 1usize);
-
-// Scratch f32 rows, reused across rows (one pixel = 4 floats).
-let mut fg_row = vec![0.0f32; sp_w * 4]; // sprite row, premultiplied-linear
-let mut bg_row = vec![0.0f32; sp_w * 4]; // background segment, premultiplied-linear
-
-for sy in 0..sp_h {
-    let by = dst_y + sy; // background row this sprite row lands on
-
-    // 1. Linearize + premultiply the sprite row (fg = TOP) ...
-    let sprite_row = &sprite[sy * sp_w * 4 .. (sy + 1) * sp_w * 4];
-    // ... and the matching background segment (bg = BOTTOM).
-    let bg_start = (by * bg_w + dst_x) * 4;
-    let bg_seg = &background[bg_start .. bg_start + sp_w * 4];
-    for x in 0..sp_w {
-        let s: &[u8; 4] = sprite_row[x * 4 .. x * 4 + 4].try_into().unwrap();
-        let b: &[u8; 4] = bg_seg[x * 4 .. x * 4 + 4].try_into().unwrap();
-        load_premul(s, (&mut fg_row[x * 4 .. x * 4 + 4]).try_into().unwrap());
-        load_premul(b, (&mut bg_row[x * 4 .. x * 4 + 4]).try_into().unwrap());
-    }
-
-    // 2. Blend: fg (sprite, top) OVER bg (background, bottom). Result lands in fg_row.
-    blend_row(&mut fg_row, &bg_row, BlendMode::SrcOver);
-
-    // 3. Un-premultiply + encode the result back to sRGB-u8 INTO the background.
-    let out_start = (by * bg_w + dst_x) * 4;
-    let out_seg = &mut background[out_start .. out_start + sp_w * 4];
-    for x in 0..sp_w {
-        let r: &[f32; 4] = fg_row[x * 4 .. x * 4 + 4].try_into().unwrap();
-        store_unpremul(r, (&mut out_seg[x * 4 .. x * 4 + 4]).try_into().unwrap());
-    }
-}
-// `background` now holds the composited image as straight-alpha sRGB-u8.
-```
-
-The three steps — **linearize + premultiply**, **`blend_row` (fg over bg)**, then
-**un-premultiply + encode** — are the full contract. Skip step 1 and you feed sRGB
-gamma values into a linear-light blend (wrong, too-dark edges). Skip step 3 and you
-hand back premultiplied-linear floats that no display expects. Both inverse halves
-are the caller's responsibility.
 
 ### Masking
 
@@ -214,11 +120,7 @@ let mut mask_buf = vec![0.0f32; width as usize];
 apply_mask_spans(&mut row, &mut mask_buf, &mask, 0);
 ```
 
-Built-in masks: `RoundedRectMask` (`new` with per-corner radii, `circle`, `uniform`),
-`LinearGradientMask`, `RadialGradientMask`. Implement the `MaskSource` trait for custom
-masks. `apply_mask_spans` validates the spans a `MaskSource` returns (coverage, ordering,
-in-range bounds) and falls back to a full-row fill if they're malformed, so a buggy or
-hostile `MaskSource` can't panic via an out-of-bounds slice.
+Use `RoundedRectMask`, `LinearGradientMask` or `RadialGradientMask`, or implement `MaskSource`. Invalid span lists fall back to filling the whole mask row. Custom sources must stay within the supplied buffer.
 
 ### Interpolation
 
@@ -234,65 +136,14 @@ let mut out = vec![0.0f32; 8];
 lerp_row(&a, &b, &t, &mut out);
 ```
 
-## SIMD acceleration
-
-Hot paths dispatch to SIMD at runtime via [archmage](https://crates.io/crates/archmage)
-— no `target-cpu` flags required, and the public build stays `#![forbid(unsafe_code)]`.
-
-**SIMD on every tier** (x86-64 AVX2+FMA, AArch64 NEON, WASM `simd128`, scalar fallback):
-
-| Tier | ISA | Pixels/iter (SrcOver) |
-|------|-----|-----------------------|
-| x86-64 | AVX2 + FMA | 2 |
-| AArch64 | NEON | 1 |
-| WASM | simd128 | 1 |
-| fallback | scalar | 1 |
-
-`BlendMode::SrcOver` blending, `mask_row`, `mask_row_rgb`, and `lerp_row` run on the
-vector path above on all four tiers.
-
-**SIMD on NEON and WASM `simd128`** — six separable artistic modes (Multiply, Screen,
-Darken, Lighten, Difference, Exclusion) use division-free premultiplied closed forms,
-measured at **+60–102%** throughput vs the scalar path on an Ampere Altra Neoverse-N1
-(e.g. Screen 108→217 Mpix/s, Exclusion 103→207 Mpix/s). On x86-64 these six currently
-run scalar (a 2-pixel kernel is a documented future hypothesis). The remaining
-Porter-Duff and artistic modes run a scalar per-pixel loop everywhere.
-
-Mask-span alignment is SIMD-aware: it snaps partial spans to block boundaries so the
-kernel only touches whole vectors.
-
-<!-- crates.io:skip-start -->
-## Benchmarks
-
-`benches/blend_modes.rs` reports per-mode kernel throughput (ns/row and Mpix/s) on a
-1920-px RGBA row; `benches/mask_spans.rs` covers span-based masking. Both are
-single-thread, in-memory throughput benches — the rows are synthesized into `Vec<f32>`
-before the timed loop (no I/O in the timed region) and built **without**
-`-C target-cpu=native` (runtime dispatch is what ships). These are internal
-kernel benches, not cross-library comparisons.
-
-```sh
-git clone https://github.com/imazen/zenblend && cd zenblend
-cargo bench --bench blend_modes
-cargo bench --bench mask_spans
-```
-
-The committed ARM-vs-x86 baseline that motivated the division-free artistic kernels is
-[`benchmarks/arm_neoverse_n1_baseline_2026-05-29.md`](benchmarks/arm_neoverse_n1_baseline_2026-05-29.md):
-on a Neoverse-N1, the six SIMD artistic modes gained **+60–102%**. Full methodology and
-reproduction: [benchmarks/README.md](benchmarks/README.md).
-<!-- crates.io:skip-end -->
-
-## Limitations
-
-- All data must be premultiplied linear f32 RGBA. There is no format conversion; bring your own linearization.
-- No non-separable blend modes (Hue, Saturation, Color, Luminosity).
-- SIMD blend kernels cover `SrcOver` (all tiers) plus six separable artistic modes (Multiply, Screen, Darken, Lighten, Difference, Exclusion — NEON/WASM only); the remaining modes run scalar per-pixel loops.
-- Row-level API only. There is no tile, buffer, or image-level compositing -- that belongs in zenpipe.
-
 ## Features
 
-- `default = ["std"]` — the `std` feature gates nothing the public API needs; the crate is allocation-free and uses no `std`-only items, so it builds the same with `--no-default-features`.
+- `std` is enabled by default. Disable default features for `no_std` with `alloc`.
+- Runtime dispatch selects AVX2, NEON, WASM SIMD128 or scalar kernels. Enable `avx512` for the additional AVX-512 source-over path on supported CPUs.
+
+<!-- crates.io:skip-start -->
+Run `cargo bench --bench pixels --features __dev` to compare conversion and compositing with the row kernels.
+<!-- crates.io:skip-end -->
 
 ## License & Support
 Dual-licensed: [AGPL-3.0](https://github.com/imazen/zenblend/blob/main/LICENSE-AGPL3) or [commercial](https://github.com/imazen/zenblend/blob/main/LICENSE-COMMERCIAL).

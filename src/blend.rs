@@ -815,7 +815,7 @@ mod porter_duff_simd_gate {
 
 /// The pre-2026-08-01 unpremultiplying Overlay, retained ONLY so the bench can
 /// measure the premultiplied replacement against what actually shipped before.
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 pub(crate) fn __overlay_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
     for (s, b) in fg
         .as_chunks_mut::<4>()
@@ -834,7 +834,7 @@ pub(crate) fn __overlay_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
 }
 
 /// Pre-2026-08-01 unpremultiplying LinearLight / PinLight, for the bench only.
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 pub(crate) fn __linear_light_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
     for (s, b) in fg
         .as_chunks_mut::<4>()
@@ -851,7 +851,7 @@ pub(crate) fn __linear_light_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
         });
     }
 }
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 pub(crate) fn __pin_light_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
     for (s, b) in fg
         .as_chunks_mut::<4>()
@@ -870,7 +870,7 @@ pub(crate) fn __pin_light_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
 }
 
 /// Pre-2026-08-01 unpremultiplying ColorDodge / Divide, for the bench only.
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 pub(crate) fn __color_dodge_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
     for (s, b) in fg
         .as_chunks_mut::<4>()
@@ -889,7 +889,7 @@ pub(crate) fn __color_dodge_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
         });
     }
 }
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 pub(crate) fn __divide_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
     for (s, b) in fg
         .as_chunks_mut::<4>()
@@ -908,7 +908,7 @@ pub(crate) fn __divide_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
 }
 
 /// Pre-2026-08-01 unpremultiplying ColorBurn, for the bench only.
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 pub(crate) fn __color_burn_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
     for (s, b) in fg
         .as_chunks_mut::<4>()
@@ -929,7 +929,7 @@ pub(crate) fn __color_burn_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
 }
 
 /// Pre-2026-08-01 unpremultiplying VividLight / HardMix, for the bench only.
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 pub(crate) fn __vivid_light_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
     for (s, b) in fg
         .as_chunks_mut::<4>()
@@ -940,7 +940,7 @@ pub(crate) fn __vivid_light_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
         blend_artistic_pixel(s, b, vivid_light_fn);
     }
 }
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 pub(crate) fn __hard_mix_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
     for (s, b) in fg
         .as_chunks_mut::<4>()
@@ -959,7 +959,7 @@ pub(crate) fn __hard_mix_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
 }
 
 /// Pre-2026-08-01 unpremultiplying SoftLight, for the bench only.
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 pub(crate) fn __soft_light_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
     for (s, b) in fg
         .as_chunks_mut::<4>()
@@ -974,7 +974,7 @@ pub(crate) fn __soft_light_unpremul_reference(fg: &mut [f32], bg: &[f32]) {
                 let g = if cd <= 0.25 {
                     ((16.0 * cd - 12.0) * cd + 4.0) * cd
                 } else {
-                    cd.sqrt()
+                    math::sqrt(cd)
                 };
                 cd + (2.0 * cs - 1.0) * (g - cd)
             }

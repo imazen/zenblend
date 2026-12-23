@@ -6,27 +6,39 @@
 # impls omitted; re-export duplicates annotated `[also: path]`.
 # DO NOT EDIT BY HAND — commit regenerated changes with the code.
 #
-# files: zenblend.txt 85 lines (supported surface) | zenblend.features.txt 0 added (features: std) | zenblend.internal.txt 17 lines (17 hidden + 0 excluded-feature)
+# files: zenblend.txt 109 lines (supported surface) | zenblend.features.txt 0 added (features: avx512,std) | zenblend.internal.txt 17 lines (17 hidden + 0 excluded-feature)
 
 ## summary
 #
 #   pub modules                                 2
-#   pub types (struct/enum/trait/alias)         9
-#   pub consts/statics                          1
+#   pub types (struct/enum/trait/alias)        11
+#   pub consts/statics                          2
 #   free functions                              8
-#   inherent methods                           15
+#   inherent methods                           19
 #   struct fields                               3
-#   enum variants                              38
-#   trait roster entries (type × trait)        28
-#   auto-trait-complete types                   8
+#   enum variants                              43
+#   re-exports                                 11
+#   trait roster entries (type × trait)        32
+#   auto-trait-complete types                  10
 #
 # per-module pub lines:
-#   (root)                           44
+#   (root)                           67
 #   mask                             32
 
-## items (76 lines)
+## items (99 lines)
 
 pub mod zenblend
+pub use AlphaMode
+pub use AsStopReason
+pub use At
+pub use PixelBuf
+pub use PixelFormat
+pub use PixelView
+pub use PixelViewMut
+pub use Pulse
+pub use Stop
+pub use StopOnly
+pub use StopReason
 pub mod mask
 pub enum mask::MaskFill
 pub mask::MaskFill::AllOpaque
@@ -61,6 +73,12 @@ pub trait mask::MaskSource
 pub fn mask::MaskSource::fill_mask_row(&self, &mut [f32], u32) -> mask::MaskFill
 pub fn mask::MaskSource::mask_spans(&self, &mut [f32], u32) -> mask::MaskSpans
 pub const fn mask::mask_pixel_align() -> u32
+#[non_exhaustive] pub enum BlendError
+pub BlendError::Format
+pub BlendError::Geometry
+pub BlendError::Opacity
+pub BlendError::PixelLimit
+pub BlendError::Stopped(enough::reason::StopReason)
 #[non_exhaustive] pub enum BlendMode
 pub BlendMode::Clear
 pub BlendMode::ColorBurn
@@ -94,6 +112,12 @@ pub BlendMode::SrcOver
 pub BlendMode::Subtract
 pub BlendMode::VividLight
 pub BlendMode::Xor
+pub struct BlendPlan
+pub const BlendPlan::WORKING_BYTES: usize
+pub fn BlendPlan::blend_into(&self, zenpixels::pixel::view::PixelViewMut<'_>, zenpixels::pixel::view::PixelView<'_>, BlendMode, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<BlendError>>
+pub fn BlendPlan::blend_to(&self, zenpixels::pixel::view::PixelView<'_>, zenpixels::pixel::view::PixelView<'_>, zenpixels::pixel::view::PixelViewMut<'_>, BlendMode, core::option::Option<&dyn how_far::pulse::Pulse>) -> core::result::Result<(), whereat::at::At<BlendError>>
+pub fn BlendPlan::new(&zenpixels::color::PixelFormat, &zenpixels::color::PixelFormat, u64) -> core::result::Result<Self, whereat::at::At<BlendError>>
+pub fn BlendPlan::with_opacity(self, f32) -> core::result::Result<Self, whereat::at::At<BlendError>>
 pub fn apply_mask_spans(&mut [f32], &mut [f32], &dyn mask::MaskSource, u32)
 pub fn blend_row(&mut [f32], &[f32], BlendMode)
 pub fn blend_row_solid(&mut [f32], &[f32; 4], BlendMode)
@@ -103,8 +127,9 @@ pub fn mask_row(&mut [f32], &[f32])
 pub fn mask_row_constant(&mut [f32], f32)
 pub fn mask_row_rgb(&mut [f32], &[f32])
 
-## trait impls (8 types)
+## trait impls (9 types)
 
+BlendError: Debug, Display, Error, enough::reason::AsStopReason
 BlendMode: Clone, Copy, Debug, Default, Eq, Hash, PartialEq
 mask::LinearGradientMask: mask::MaskSource
 mask::MaskFill: Clone, Copy, Debug, Eq, PartialEq
@@ -116,4 +141,4 @@ mask::SpanKind: Clone, Copy, Debug, Eq, PartialEq
 
 ## auto traits
 
-8 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
+10 types implement all of: Freeze, RefUnwindSafe, Send, Sync, Unpin, UnwindSafe
