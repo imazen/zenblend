@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    tags: ["v*", "*-v*"]
+  workflow_dispatch:
   pull_request:
     branches: [main]
 
@@ -22,6 +23,7 @@ env:
 
 jobs:
   test:
+    if: github.repository_owner == 'imazen'
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -41,10 +43,14 @@ jobs:
       - name: Test (default features)
         run: cargo test
 
+      - name: Test pixel views across dispatch tiers
+        run: cargo test --features __dev,avx512 --test pixels
+
       - name: Test (no_std)
         run: cargo test --no-default-features
 
   no-std:
+    if: github.repository_owner == 'imazen'
     name: no_std build (bare metal)
     runs-on: ubuntu-latest
     steps:
@@ -61,7 +67,27 @@ jobs:
       - name: Build x86_64-unknown-none
         run: cargo build --no-default-features --target x86_64-unknown-none
 
+  wasm:
+    if: github.repository_owner == 'imazen'
+    name: Pixel views (WASM128)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+      - uses: bytecodealliance/actions/wasmtime/setup@v1
+      - uses: Swatinem/rust-cache@v2
+      - name: Build without default features
+        run: cargo build --target wasm32-wasip1 --no-default-features
+      - name: Test exact input and output conversion
+        run: cargo test --target wasm32-wasip1 --features __dev --test pixels
+        env:
+          RUSTFLAGS: "-C target-feature=+simd128,+relaxed-simd"
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
+
   clippy:
+    if: github.repository_owner == 'imazen'
     name: Clippy
     runs-on: ubuntu-latest
     steps:
@@ -73,8 +99,11 @@ jobs:
 
       - name: Clippy (default)
         run: cargo clippy --all-targets -- -D warnings
+      - name: Verify package
+        run: cargo package
 
   fmt:
+    if: github.repository_owner == 'imazen'
     name: Format
     runs-on: ubuntu-latest
     steps:
@@ -87,6 +116,7 @@ jobs:
         run: cargo fmt --all -- --check
 
   test-i686:
+    if: github.repository_owner == 'imazen'
     name: Test (i686-unknown-linux-gnu)
     runs-on: ubuntu-latest
     env:
@@ -106,6 +136,7 @@ jobs:
         run: cross test --target i686-unknown-linux-gnu --no-default-features
 
   msrv:
+    if: github.repository_owner == 'imazen'
     name: MSRV
     runs-on: ubuntu-latest
     steps:
@@ -116,3 +147,16 @@ jobs:
 
       - name: Check MSRV
         run: cargo hack check --rust-version
+
+  coverage:
+    if: github.repository_owner == 'imazen'
+    name: Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo llvm-cov --summary-only

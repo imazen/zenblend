@@ -1,8 +1,4 @@
-//! Blend modes for premultiplied linear f32 RGBA pixel rows.
-//!
-//! `zenblend` provides Porter-Duff and artistic blend operations on
-//! premultiplied linear f32 data. All functions operate on `&mut [f32]`
-//! slices (4ch RGBA, interleaved). SIMD-accelerated where available.
+//! Blend strided zenpixels views with [`BlendPlan`] or premultiplied linear RGBA rows with [`blend_row`].
 //!
 //! # Usage
 //!
@@ -14,64 +10,77 @@
 //! blend_row(&mut fg, &bg, BlendMode::SrcOver);
 //! ```
 //!
-//! All pixel data must be **premultiplied linear f32**, 4 channels (RGBA).
+//! Low-level row data must be **premultiplied linear f32**, 4 channels (RGBA).
 //! Lengths must be equal and divisible by 4.
+//! `BlendPlan` composites strided zenpixels views with bounded working storage.
 
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![forbid(unsafe_code)]
 
+#[cfg(doctest)]
+#[doc = include_str!("../README.crates.md")]
+struct Readme;
+
 mod blend;
 pub mod mask;
 mod math;
+mod pixels;
 mod simd;
+
+pub use how_far::{AsStopReason, Pulse, Stop, StopOnly, StopReason};
+pub use pixels::{BlendError, BlendPlan};
+pub use whereat::At;
+pub use zenpixels::{AlphaMode, PixelBuf, PixelFormat, PixelView, PixelViewMut};
+
+whereat::define_at_crate_info!();
 
 /// Dev-only: the ORIGINAL unpremultiplying Overlay, kept reachable so
 /// `benches/tier_isolation.rs` can measure the new premultiplied form against
 /// what actually shipped before — the tier arm compares against the premul
 /// form at 1 lane, which is a different question.
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 #[doc(hidden)]
 pub fn __bench_overlay_unpremul(fg: &mut [f32], bg: &[f32]) {
     crate::blend::__overlay_unpremul_reference(fg, bg)
 }
 
 /// Dev-only originals for the other two reduced modes.
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 #[doc(hidden)]
 pub fn __bench_linear_light_unpremul(fg: &mut [f32], bg: &[f32]) {
     crate::blend::__linear_light_unpremul_reference(fg, bg)
 }
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 #[doc(hidden)]
 pub fn __bench_pin_light_unpremul(fg: &mut [f32], bg: &[f32]) {
     crate::blend::__pin_light_unpremul_reference(fg, bg)
 }
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 #[doc(hidden)]
 pub fn __bench_color_dodge_unpremul(fg: &mut [f32], bg: &[f32]) {
     crate::blend::__color_dodge_unpremul_reference(fg, bg)
 }
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 #[doc(hidden)]
 pub fn __bench_divide_unpremul(fg: &mut [f32], bg: &[f32]) {
     crate::blend::__divide_unpremul_reference(fg, bg)
 }
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 #[doc(hidden)]
 pub fn __bench_color_burn_unpremul(fg: &mut [f32], bg: &[f32]) {
     crate::blend::__color_burn_unpremul_reference(fg, bg)
 }
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 #[doc(hidden)]
 pub fn __bench_vivid_light_unpremul(fg: &mut [f32], bg: &[f32]) {
     crate::blend::__vivid_light_unpremul_reference(fg, bg)
 }
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 #[doc(hidden)]
 pub fn __bench_hard_mix_unpremul(fg: &mut [f32], bg: &[f32]) {
     crate::blend::__hard_mix_unpremul_reference(fg, bg)
 }
-#[cfg(feature = "_dev")]
+#[cfg(feature = "__dev")]
 #[doc(hidden)]
 pub fn __bench_soft_light_unpremul(fg: &mut [f32], bg: &[f32]) {
     crate::blend::__soft_light_unpremul_reference(fg, bg)

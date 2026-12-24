@@ -6,7 +6,7 @@
 //! identical `blend_row` / `mask_row` / `lerp_row` calls with the native SIMD
 //! token disabled. (The same gap in linear-srgb was hiding a real regression.)
 //!
-//! Run: `cargo bench --bench tier_isolation --features _dev`
+//! Run: `cargo bench --bench tier_isolation --features __dev`
 //! Do NOT build with `-C target-cpu=native`: that pins the tier at compile
 //! time, after which it cannot be disabled and this bench skips rather than
 //! silently reporting the SIMD path under both labels.
@@ -91,7 +91,7 @@ fn main() {
     if !set_simd(true) || !set_simd(false) {
         eprintln!(
             "[tier_isolation] no toggleable SIMD tier on this target, or the tier is \
-             compile-time guaranteed (drop -C target-cpu=native, build with --features _dev). \
+             compile-time guaranteed (drop -C target-cpu=native, build with --features __dev). \
              Skipping."
         );
         return;
